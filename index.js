@@ -28,6 +28,13 @@ const CRED_CLIENT_ID = 'DSH_GITHUB_MCP_SETUP_CLIENT_ID'
 const CRED_CLIENT_SECRET = 'DSH_GITHUB_MCP_SETUP_CLIENT_SECRET'
 const FLOW_TTL_MS = 10 * 60 * 1000
 const MAX_BODY_BYTES = 32 * 1024
+// DSH serializes profile edits with package.json.lock. ConfigEditor waits 2s
+// for it, while another plugin operation (an install/toggle) can legitimately
+// hold it for up to ~2 minutes. Keep retrying across that window instead of
+// surfacing a transient lock timeout as a failed GitHub authorization.
+const CONFIG_LOCK_RETRY_BUDGET_MS = 130 * 1000
+const CONFIG_LOCK_RETRY_INITIAL_MS = 350
+const CONFIG_LOCK_RETRY_MAX_MS = 1500
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -43,6 +50,48 @@ function messageOf(error) {
 
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+function isConnectorSaveRetryable(error) {
+  const code = typeof error?.code === 'string' ? error.code : ''
+  const message = messageOf(error)
+  return code === 'FILE_LOCK_TIMEOUT'
+    || code === 'connectors/conflict'
+    || /atomic-write:|timed out waiting for the writer lock/i.test(message)
+    || /connectors\/conflict|server rows changed; read the servers again/i.test(message)
+}
+
+/**
+ * Retry an idempotent Connectors save when DSH's profile writer is busy.
+ * Lock timeouts and row-revision conflicts are transient; validation errors
+ * and other refusals are rethrown immediately.
+ */
+async function retryConnectorSave(attempt, options = {}) {
+  const budgetMs = options.budgetMs ?? CONFIG_LOCK_RETRY_BUDGET_MS
+  const wait = options.sleep ?? sleep
+  const now = options.now ?? Date.now
+  const initialDelay = options.initialDelayMs ?? CONFIG_LOCK_RETRY_INITIAL_MS
+  const maxDelay = options.maxDelayMs ?? CONFIG_LOCK_RETRY_MAX_MS
+  const startedAt = now()
+  let delay = initialDelay
+  for (let attemptNo = 1; ; attemptNo += 1) {
+    try {
+      return await attempt()
+    } catch (error) {
+      if (!isConnectorSaveRetryable(error)) throw error
+      const elapsed = now() - startedAt
+      if (elapsed >= budgetMs) {
+        throw new Error(`DSH's profile configuration stayed locked for ${Math.round(elapsed / 1000)} seconds. Another plugin change may still be running. Wait for it to finish, then click Retry. (${messageOf(error)})`, { cause: error })
+      }
+      try {
+        options.onRetry?.(attemptNo, error)
+      } catch {
+        // UI progress updates must never break the retry loop.
+      }
+      await wait(Math.min(delay, Math.max(0, budgetMs - elapsed)))
+      delay = Math.min(maxDelay, Math.round(delay * 1.6))
+    }
+  }
 }
 
 function normalizeName(name) {
@@ -574,7 +623,21 @@ export function apply(rootCtx) {
         startedAt: state.flow.startedAt ?? Date.now(),
         authorizeUrl: '',
       }
-      await upsertServer(token.accessToken)
+      await retryConnectorSave(() => upsertServer(token.accessToken), {
+        onRetry(attemptNo, error) {
+          if (state.disposed) return
+          log('info', `connector save waiting for the DSH profile lock (attempt ${attemptNo}):`, sanitize(messageOf(error)))
+          if (state.flow.state === 'connecting') {
+            state.flow = {
+              ...state.flow,
+              retrying: true,
+              message: 'Waiting for DSH to finish updating its configuration…',
+              error: '',
+              authorizeUrl: '',
+            }
+          }
+        },
+      })
       if (state.disposed) return
       state.flow = {
         state: 'probing',
@@ -695,6 +758,7 @@ export function apply(rootCtx) {
         state: state.flow.state,
         message: sanitize(state.flow.message || ''),
         error: sanitize(state.flow.error || ''),
+        retrying: Boolean(state.flow.retrying),
         startedAt: state.flow.startedAt ?? null,
         authorizeUrl: ['waiting'].includes(state.flow.state) ? (state.flow.authorizeUrl || '') : '',
       },
@@ -891,5 +955,7 @@ export function apply(rootCtx) {
     }, 'github-mcp-setup: routes')
   })
 }
+
+export { retryConnectorSave, isConnectorSaveRetryable }
 
 export default { name: 'dsh-github-mcp-setup', apply }

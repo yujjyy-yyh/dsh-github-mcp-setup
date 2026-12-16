@@ -94,6 +94,9 @@ GitHub only validates them at token exchange. Copying errors (extra spaces, past
 **Callback port 3334 is already in use.**  
 Stop the process using it (for example an old `mcp-remote` bridge) and retry. The callback server only lives during authorization and is stopped on cancel, timeout or after the callback.
 
+**Authorization reports a configuration write-lock timeout.**  
+Installing, enabling, or toggling another plugin can briefly hold DSH's profile write lock. The plugin automatically retries saving the connector for about two minutes and shows “DSH is updating its configuration — retrying…” on the card. If it still times out, wait for the other plugin operation to finish and click **Retry authorization** or **Recheck**; you do not need to recreate the OAuth App.
+
 **Another server is already named `github-mcp`.**  
 Remove or rename that connector in DSH Connectors and retry. The plugin never silently overwrites an unrelated connector.
 

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { apply } from '../index.js'
+import { apply, retryConnectorSave, isConnectorSaveRetryable } from '../index.js'
 
 const BASE = '/dsh-github-mcp-setup/api'
 
@@ -203,4 +203,51 @@ test('host API: configured plugin reports a saved connection and probes tools wi
   } finally {
     h.dispose()
   }
+})
+
+test('connector save retry: rides out DSH profile lock timeouts and revision conflicts', async () => {
+  let attempts = 0
+  const waits = []
+  const retries = []
+  let clock = 1000
+  const result = await retryConnectorSave(async () => {
+    attempts += 1
+    if (attempts === 1) throw Object.assign(new Error('github-mcp: atomic-write: timed out waiting for the writer lock at C:\\Users\\demo\\.dsh\\profiles\\desktop\\package.json.lock'), { code: 'connectors/refused' })
+    if (attempts === 2) throw Object.assign(new Error('the server rows changed; read the servers again'), { code: 'connectors/conflict' })
+    if (attempts === 3) throw new Error('github-mcp: timed out waiting for the writer lock')
+    return { saved: 'yes' }
+  }, {
+    budgetMs: 130_000,
+    maxDelayMs: 1500,
+    now: () => clock,
+    sleep: async (ms) => { waits.push(ms); clock += ms },
+    onRetry: (attempt) => { retries.push(attempt) },
+  })
+  assert.deepEqual(result, { saved: 'yes' })
+  assert.equal(attempts, 4)
+  assert.deepEqual(retries, [1, 2, 3])
+  assert.deepEqual(waits, [350, 560, 896])
+})
+
+test('connector save retry: does not retry validation refusals or expose secrets', async () => {
+  assert.equal(isConnectorSaveRetryable(Object.assign(new Error('atomic-write: timed out waiting for the writer lock'), { code: 'connectors/refused' })), true)
+  assert.equal(isConnectorSaveRetryable(Object.assign(new Error('the server rows changed; read the servers again'), { code: 'connectors/conflict' })), true)
+  assert.equal(isConnectorSaveRetryable(new Error('the server cannot be saved: token-missing')), false)
+  let attempts = 0
+  await assert.rejects(() => retryConnectorSave(async () => {
+    attempts += 1
+    throw new Error('the server cannot be saved: url-invalid')
+  }, { sleep: async () => { throw new Error('must not sleep') } }), /url-invalid/)
+  assert.equal(attempts, 1)
+
+  // Give up with an actionable message once the retry budget is spent.
+  let clock = 0
+  await assert.rejects(() => retryConnectorSave(async () => {
+    clock += 70_000
+    throw new Error('atomic-write: timed out waiting for the writer lock')
+  }, {
+    budgetMs: 130_000,
+    now: () => clock,
+    sleep: async () => {},
+  }), /stayed locked for 140 seconds.*Wait for it to finish, then click Retry/s)
 })

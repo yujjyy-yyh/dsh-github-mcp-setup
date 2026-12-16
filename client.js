@@ -908,6 +908,8 @@ window.__ModuleLoader__.load({
       flowExchangeBody: 'GitHub 已批准访问，正在安全地换取访问令牌。',
       flowConnectTitle: '正在保存连接…',
       flowConnectBody: '正在把 GitHub MCP 服务器加入 DSH 连接器并启动它。',
+      flowRetryTitle: 'DSH 正在更新配置，自动重试中…',
+      flowRetryBody: '另一个插件操作正占用配置写入锁。插件会自动重试保存，无需重复点击授权；通常几十秒内完成。',
       flowProbeTitle: '正在验证可用工具…',
       flowProbeBody: '连接已建立，正在向 GitHub 查询可用的工具列表。',
       flowEstablishTitle: '正在建立连接…',
@@ -1064,6 +1066,8 @@ window.__ModuleLoader__.load({
       flowExchangeBody: 'GitHub approved the request. Securely exchanging it for an access token.',
       flowConnectTitle: 'Saving the connection…',
       flowConnectBody: 'Adding the GitHub MCP server to DSH Connectors and starting it.',
+      flowRetryTitle: 'DSH is updating its configuration — retrying automatically…',
+      flowRetryBody: 'Another plugin operation is holding the configuration lock. This plugin will retry saving on its own, with no need to authorize again; it usually finishes within a minute.',
       flowProbeTitle: 'Verifying available tools…',
       flowProbeBody: 'The connection is up. Asking GitHub which tools are available.',
       flowEstablishTitle: 'Establishing the connection…',
@@ -1650,6 +1654,10 @@ window.__ModuleLoader__.load({
         else if (phase === 'connecting') { titleKey = 'flowConnectTitle'; bodyKey = 'flowConnectBody'; active = 2; }
         else if (phase === 'probing') { titleKey = 'flowProbeTitle'; bodyKey = 'flowProbeBody'; active = 3; }
         else if (phase === 'establishing') { titleKey = 'flowEstablishTitle'; bodyKey = 'flowEstablishBody'; active = 2; }
+        if (phase === 'connecting' && status && status.flow && status.flow.retrying === true) {
+          titleKey = 'flowRetryTitle';
+          bodyKey = 'flowRetryBody';
+        }
 
         const waiting = phase === 'waiting';
         const showLinks = waiting && !!authUrl && !popupBlocked;
@@ -1904,7 +1912,7 @@ window.__ModuleLoader__.load({
         else if (isBusy) {
           if (flowState === 'waiting') liveText = t('liveWaiting');
           else if (flowState === 'exchanging') liveText = t('flowExchangeTitle');
-          else if (flowState === 'connecting' || connState === 'connecting') liveText = t('flowConnectTitle');
+          else if (flowState === 'connecting' || connState === 'connecting') liveText = t(status.flow && status.flow.retrying === true ? 'flowRetryTitle' : 'flowConnectTitle');
           else if (flowState === 'probing') liveText = t('flowProbeTitle');
           else liveText = t('flowEstablishTitle');
         } else if (flowState === 'error') liveText = t('liveFlowError');
