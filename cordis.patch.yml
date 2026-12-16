@@ -1,0 +1,5 @@
+# GitHub MCP Setup bundle patch.
+# Registers the Host half; the browser client is discovered from dsh.client in package.json.
+- insert:
+    - id: dsh-github-mcp-setup
+      name: dsh-github-mcp-setup
