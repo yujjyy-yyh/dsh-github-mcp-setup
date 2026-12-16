@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "GitHub MCP setup",
+    "description": "Connect GitHub with your own GitHub OAuth App. An Apple-style setup card authorizes GitHub, saves the GitHub MCP connector, and verifies its tools. Credentials stay in your local DSH credential store.",
+    "detail": "docs/DETAIL.md"
+  }
+}
