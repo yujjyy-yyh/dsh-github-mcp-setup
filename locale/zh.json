@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "GitHub MCP 连接",
+    "description": "用自己的 GitHub OAuth App，在插件详情页完成 GitHub 授权，自动配置 GitHub MCP 连接器并验证可用工具。凭据只保存在本机 DSH 凭据库。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}
