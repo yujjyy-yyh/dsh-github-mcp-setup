@@ -1,20 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180" fill="none">
   <defs>
-    <linearGradient id="ghmsIconStroke" x1="8" y1="29" x2="30" y2="6" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#0E9F93"/>
-      <stop offset="0.52" stop-color="#2B7BE8"/>
-      <stop offset="1" stop-color="#4A54D6"/>
+    <linearGradient id="ghmsTile" x1="0" y1="0" x2="180" y2="180" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0A84FF"/>
+      <stop offset="1" stop-color="#5248E0"/>
     </linearGradient>
-    <linearGradient id="ghmsIconSpark" x1="24" y1="5" x2="30.5" y2="12.5" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#1FC2B0"/>
-      <stop offset="1" stop-color="#2B86EC"/>
-    </linearGradient>
+    <radialGradient id="ghmsGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(40 25) rotate(45) scale(75)">
+      <stop stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="ghmsClip">
+      <rect width="180" height="180" rx="40.5"/>
+    </clipPath>
   </defs>
-  <!-- Original mark: a rounded key (bow + shaft + single tooth) whose tip becomes a spark. -->
-  <g transform="translate(-0.8 1)">
-    <circle cx="12.6" cy="23" r="4.3" stroke="url(#ghmsIconStroke)" stroke-width="2.8"/>
-    <path d="M15.8 19.8 25 10.6" stroke="url(#ghmsIconStroke)" stroke-width="2.8" stroke-linecap="round"/>
-    <path d="M21.4 14.2 24 16.8" stroke="url(#ghmsIconStroke)" stroke-width="2.8" stroke-linecap="round"/>
-    <path d="M27 4.5c.4 2.3 1.6 3.4 3.9 4.1-2.3.7-3.5 1.8-3.9 4.1-.4-2.3-1.6-3.4-3.9-4.1 2.3-.7 3.5-1.8 3.9-4.1Z" fill="url(#ghmsIconSpark)"/>
+  <!-- Apple-style tile: blue-to-indigo gradient with the original key-and-spark mark. -->
+  <g clip-path="url(#ghmsClip)">
+    <rect width="180" height="180" fill="url(#ghmsTile)"/>
+    <rect width="180" height="180" fill="url(#ghmsGlow)"/>
+    <rect x="0.75" y="0.75" width="178.5" height="178.5" rx="39.75" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="1.5"/>
+    <g transform="scale(5) translate(-0.8 1)">
+      <circle cx="12.6" cy="23" r="4.3" stroke="#FFFFFF" stroke-width="2.8"/>
+      <path d="M15.8 19.8 25 10.6" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round"/>
+      <path d="M21.4 14.2 24 16.8" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round"/>
+      <path d="M27 4.5c.4 2.3 1.6 3.4 3.9 4.1-2.3.7-3.5 1.8-3.9 4.1-.4-2.3-1.6-3.4-3.9-4.1 2.3-.7 3.5-1.8 3.9-4.1Z" fill="#D6FCFF"/>
+    </g>
   </g>
 </svg>

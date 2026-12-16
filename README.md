@@ -1,4 +1,4 @@
-<p align="center"><img src="./icon.svg" width="76" height="76" alt="GitHub MCP Setup icon"></p>
+<p align="center"><img src="./assets/icon-180.png" width="76" height="76" alt="GitHub MCP Setup icon"></p>
 
 <h1 align="center">GitHub MCP Setup</h1>
 
