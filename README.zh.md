@@ -18,9 +18,9 @@
 
 ## 界面截图
 
-| 凭据已保存 · 等待授权 | 已连接 · 工具验证完成 |
+| 已连接 · 已验证 46 个工具 | 已连接 · 工具验证完成 |
 | --- | --- |
-| ![GitHub MCP 设置页：OAuth App 凭据已保存，准备授权](./assets/screenshots/01-authorize.webp) | ![GitHub MCP 设置页：GitHub 已连接，已验证 46 个工具](./assets/screenshots/02-connected.webp) |
+| ![GitHub MCP 设置页：GitHub 已连接，已验证 46 个工具](./assets/screenshots/01-connected.webp) | ![GitHub MCP 设置页：GitHub 已连接，工具验证完成](./assets/screenshots/02-connected-tools.webp) |
 
 ## 环境要求
 

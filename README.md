@@ -18,9 +18,9 @@ Connecting GitHub MCP in DSH used to mean installing `mcp-remote` by hand, prepa
 
 ## Screenshots
 
-| Setup saved · ready to authorize | Connected · tools verified |
+| Connected · 46 tools verified | Connected · tools verified |
 | --- | --- |
-| ![GitHub MCP setup card with saved OAuth App credentials and an authorization button](./assets/screenshots/01-authorize.webp) | ![GitHub MCP setup card showing GitHub connected with 46 verified tools](./assets/screenshots/02-connected.webp) |
+| ![GitHub MCP setup card showing GitHub connected with 46 verified tools](./assets/screenshots/01-connected.webp) | ![GitHub MCP setup card showing GitHub connected with verified tools](./assets/screenshots/02-connected-tools.webp) |
 
 ## Requirements
 
