@@ -16,6 +16,12 @@ Connecting GitHub MCP in DSH used to mean installing `mcp-remote` by hand, prepa
 - **Native feel.** It mounts into the plugin detail page through the `plugins.bundle.config` slot, follows DSH light and dark themes, and includes step progress, copy-callback, waiting, retry, disconnect and clear error states.
 - **Private by default.** OAuth App credentials live in the local DSH credential store; the access token is owned by DSH Connectors. Neither is written to plugin config, returned by the status API, or logged.
 
+## Screenshots
+
+| Setup saved · ready to authorize | Connected · tools verified |
+| --- | --- |
+| ![GitHub MCP setup card with saved OAuth App credentials and an authorization button](./assets/screenshots/01-authorize.webp) | ![GitHub MCP setup card showing GitHub connected with 46 verified tools](./assets/screenshots/02-connected.webp) |
+
 ## Requirements
 
 - DeepSeek Harness **Web**, with `engines.dsh: ^0.3.0-rc.2`. Developed and tested on DSH `0.3.0-rc.2`.

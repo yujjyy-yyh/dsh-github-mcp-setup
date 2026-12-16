@@ -16,6 +16,12 @@
 - **原生体验**：以 `plugins.bundle.config` 槽位挂进插件详情页，跟随 DSH 浅色/深色主题；带分步引导、复制回调地址、等待授权、重试、断开连接和出错提示。
 - **隐私优先**：OAuth App 凭据保存在本机 DSH 凭据库，访问令牌由 DSH Connectors 保存；不写入插件配置，不出现在状态接口和日志里。
 
+## 界面截图
+
+| 凭据已保存 · 等待授权 | 已连接 · 工具验证完成 |
+| --- | --- |
+| ![GitHub MCP 设置页：OAuth App 凭据已保存，准备授权](./assets/screenshots/01-authorize.webp) | ![GitHub MCP 设置页：GitHub 已连接，已验证 46 个工具](./assets/screenshots/02-connected.webp) |
+
 ## 环境要求
 
 - DeepSeek Harness Web 版，插件声明 `engines.dsh: ^0.3.0-rc.2`（在 DSH `0.3.0-rc.2` 上开发测试）。
