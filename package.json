@@ -1,0 +1,60 @@
+{
+  "name": "dsh-github-mcp-setup",
+  "version": "1.0.0",
+  "description": "Connect GitHub to DeepSeek Harness with your own GitHub OAuth App. An Apple-style setup page authorizes GitHub, saves the GitHub MCP connector, and verifies available tools.",
+  "license": "MIT",
+  "author": "yujjyy-yyh",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib/oauth.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "README.zh.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.0.0",
+    "dsh": "^0.3.0-rc.2"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "github",
+    "mcp",
+    "oauth"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yujjyy-yyh/dsh-github-mcp-setup.git"
+  },
+  "homepage": "https://github.com/yujjyy-yyh/dsh-github-mcp-setup#readme",
+  "bugs": {
+    "url": "https://github.com/yujjyy-yyh/dsh-github-mcp-setup/issues"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ]
+    }
+  }
+}
