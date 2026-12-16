@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="ghmsIconStroke" x1="8" y1="29" x2="30" y2="6" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0E9F93"/>
+      <stop offset="0.52" stop-color="#2B7BE8"/>
+      <stop offset="1" stop-color="#4A54D6"/>
+    </linearGradient>
+    <linearGradient id="ghmsIconSpark" x1="24" y1="5" x2="30.5" y2="12.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1FC2B0"/>
+      <stop offset="1" stop-color="#2B86EC"/>
+    </linearGradient>
+  </defs>
+  <!-- Original mark: a rounded key (bow + shaft + single tooth) whose tip becomes a spark. -->
+  <g transform="translate(-0.8 1)">
+    <circle cx="12.6" cy="23" r="4.3" stroke="url(#ghmsIconStroke)" stroke-width="2.8"/>
+    <path d="M15.8 19.8 25 10.6" stroke="url(#ghmsIconStroke)" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M21.4 14.2 24 16.8" stroke="url(#ghmsIconStroke)" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M27 4.5c.4 2.3 1.6 3.4 3.9 4.1-2.3.7-3.5 1.8-3.9 4.1-.4-2.3-1.6-3.4-3.9-4.1 2.3-.7 3.5-1.8 3.9-4.1Z" fill="url(#ghmsIconSpark)"/>
+  </g>
+</svg>
