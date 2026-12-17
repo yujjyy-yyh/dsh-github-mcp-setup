@@ -661,8 +661,9 @@ window.__ModuleLoader__.load({
     }
 
     function fallbackCopy(text) {
+      let ta = null;
       try {
-        const ta = document.createElement('textarea');
+        ta = document.createElement('textarea');
         ta.value = text;
         ta.setAttribute('readonly', '');
         ta.style.position = 'fixed';
@@ -673,10 +674,11 @@ window.__ModuleLoader__.load({
         ta.select();
         ta.setSelectionRange(0, text.length);
         const ok = document.execCommand('copy');
-        document.body.removeChild(ta);
         return !!ok;
       } catch (e) {
         return false;
+      } finally {
+        if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
       }
     }
 
@@ -2003,20 +2005,24 @@ window.__ModuleLoader__.load({
 
       children.push(h('div', { className: 'ghms-sr', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true', key: 'live' }, liveText));
 
-      return h(React.Fragment, null,
-        h('style', { 'data-ghms-style': 'true' }, CSS),
-        h.apply(null, ['section', {
+      return h.apply(null, ['section', {
           className: 'ghms-root',
           'aria-labelledby': 'ghms-hero-title',
           'data-ghms-view': (props.view || 'page')
-        }].concat(children))
-      );
+        }].concat(children));
     }
 
     const NS = 'githubMcpSetup';
 
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'github-mcp-setup: dictionaries');
+      ctx.effect(() => {
+        const style = document.createElement('style');
+        style.setAttribute('data-ghms-style', 'true');
+        style.textContent = CSS;
+        document.head.appendChild(style);
+        return () => { style.remove(); };
+      }, 'github-mcp-setup: styles');
       ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
         name: 'plugins.bundle.config', key: 'dsh-github-mcp-setup', locale: NS,
       }, SetupPanel)), 'github-mcp-setup: bundle config');
