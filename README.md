@@ -15,6 +15,7 @@ Connecting GitHub MCP in DSH used to mean installing `mcp-remote` by hand, prepa
 - **Automatic verification.** It calls DSH's MCP probe and reports how many tools are available and which ones, so “connected” means more than “the file was saved”.
 - **Native feel.** It mounts into the plugin detail page through the `plugins.bundle.config` slot, follows DSH light and dark themes, and includes step progress, copy-callback, waiting, retry, disconnect and clear error states.
 - **Private by default.** OAuth App credentials live in the local DSH credential store; the access token is owned by DSH Connectors. Neither is written to plugin config, returned by the status API, or logged.
+- **Automatic token renewal.** When GitHub issues an expiring token with a refresh token, the plugin saves both and renews the access token before it expires, then updates the Connector. If your OAuth App does not issue refresh tokens, simply authorize again when GitHub invalidates the old token.
 
 ## Screenshots
 
@@ -24,7 +25,7 @@ Connecting GitHub MCP in DSH used to mean installing `mcp-remote` by hand, prepa
 
 ## Requirements
 
-- DeepSeek Harness **Web**, with `engines.dsh: ^0.3.0-rc.2`. Developed and tested on DSH `0.3.0-rc.2`.
+- DeepSeek Harness **Web**, with `engines.dsh: ^0.3.0-rc.2 || ^0.4.0-rc.2`. Developed on DSH `0.3.0-rc.2` and updated and tested on DSH `0.4.0-rc.2`.
 - Node.js 22+ (the DSH runtime is enough).
 - A GitHub account with access to the repositories you want the tools to use.
 - **During authorization, the browser and DSH should be on the same machine**, or `127.0.0.1:3334` on the DSH host must be reachable from the browser. The callback URL is fixed at `http://127.0.0.1:3334/oauth/callback`; the port is not configurable yet.
@@ -84,11 +85,13 @@ If the pop-up is blocked, the card offers an “Open GitHub authorization page�
 - **What reaches GitHub:** the browser sends Client ID, redirect URI, state and scope to `github.com/login/oauth/authorize`; the plugin Host exchanges the authorization code, Client ID and Client Secret at `github.com/login/oauth/access_token` for an access token. DSH then connects to `https://api.githubcopilot.com/mcp/` with `Authorization: Bearer <token>`. Tool calls themselves are between DSH and the GitHub MCP server; the plugin only configures and verifies the connection.
 - **Where things are stored:**
   - The OAuth App's Client ID and Client Secret are stored in the DSH credential store under `DSH_GITHUB_MCP_SETUP_CLIENT_ID` and `DSH_GITHUB_MCP_SETUP_CLIENT_SECRET`.
+  - When GitHub returns them, the refresh token and expiry timestamps are stored in the same credential store under `DSH_GITHUB_MCP_SETUP_REFRESH_TOKEN`, `DSH_GITHUB_MCP_SETUP_ACCESS_EXPIRES_AT` and `DSH_GITHUB_MCP_SETUP_REFRESH_EXPIRES_AT`. They are used only to renew the access token through GitHub's `access_token` endpoint.
   - The access token is stored by DSH Connectors under its own reference rules, together with a profile connector row named `mcp-server-github-mcp`.
   - The plugin's `cordis.patch.yml` contains only the Host entry — no keys or tokens.
 - **What it never does:** write secrets or tokens into logs, status responses, plugin details or page HTML; talk to a third-party server operated by this plugin; or read browser cookies.
 - **OAuth state:** 256 random bits, single-use, expires after 10 minutes and is compared in constant time. A callback with the wrong state is rejected without tearing down the legitimate pending flow.
-- **Disconnect:** the **Disconnect** action removes `mcp-server-github-mcp` and makes a best-effort call to GitHub to revoke that OAuth App token. A failed revocation never blocks local removal. To switch OAuth Apps later, edit and save the credentials again.
+- **Token renewal:** when GitHub returns `expires_in` and `refresh_token`, the plugin refreshes the access token within five minutes of expiry (also after a DSH restart), saves rotated refresh tokens, and updates the Connector. If renewal is rejected or the refresh token expires, authorize again from the card. Upgrading from 1.0.1 or earlier requires one new authorization because older releases did not retain refresh tokens.
+- **Disconnect:** the **Disconnect** action removes `mcp-server-github-mcp`, clears saved refresh state, and makes a best-effort call to GitHub to revoke that OAuth App token. A failed revocation never blocks local removal. To switch OAuth Apps later, edit and save the credentials again.
 
 What the token can do depends on your GitHub account and your organization's OAuth App policy. If your organization requires SAML SSO or restricts OAuth Apps, you may need to grant SSO for the organization under GitHub **Settings → Applications**, or ask an administrator to allow your OAuth App.
 
@@ -96,6 +99,9 @@ What the token can do depends on your GitHub account and your organization's OAu
 
 **GitHub rejects the Client ID or Client Secret after saving.**  
 GitHub only validates them at token exchange. Copying errors (extra spaces, pasting the secret into the ID field, or a regenerated secret) are the usual cause. Generate a new secret in the OAuth App settings and update it in the card.
+
+**It worked before, but now reports `credential expired`, `HTTP 401`, or “Connection could not be established”.**
+Update the plugin to 1.0.2 or later and authorize once more from the card. Releases up to 1.0.1 did not save GitHub's refresh token, so the old access token cannot be renewed. If your OAuth App issues expiring user tokens, later expirations are renewed automatically; otherwise reauthorize whenever GitHub expires the token. Do not paste a new OAuth App secret unless you also intend to replace that app's credentials.
 
 **Callback port 3334 is already in use.**  
 Stop the process using it (for example an old `mcp-remote` bridge) and retry. The callback server only lives during authorization and is stopped on cancel, timeout or after the callback.
@@ -142,7 +148,7 @@ dsh-github-mcp-setup/
 └─ design/UI-NOTES.md     UI design notes
 ```
 
-Built against DSH `0.3.0-rc.2` services `connectors`, `credentials`, `mcpManager` and `webServer`, and the `plugins.bundle.config` client slot. `engines.dsh` claims only the verified `^0.3.0-rc.2`; other DSH versions may differ in internal Remote or service interfaces.
+Built against the DSH `connectors`, `credentials`, `mcpManager` and `webServer` services and the `plugins.bundle.config` client slot. `engines.dsh` covers the verified `0.3.0-rc.2` and `0.4.0-rc.2` release lines; other DSH versions may differ in internal Remote or service interfaces.
 
 ## License
 

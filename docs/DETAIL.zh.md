@@ -17,13 +17,14 @@
 ### 它会改动什么
 
 - 在 profile 中新增一行 MCP 连接器：`id: mcp-server-github-mcp`，`serverName: github-mcp`，类型为 Streamable HTTP，地址 `https://api.githubcopilot.com/mcp/`，认证方式为 Bearer Token。
-- 在 DSH 凭据库中保存 `DSH_GITHUB_MCP_SETUP_CLIENT_ID`、`DSH_GITHUB_MCP_SETUP_CLIENT_SECRET`，以及由 DSH Connectors 管理的 GitHub 访问令牌。
+- 在 DSH 凭据库中保存 `DSH_GITHUB_MCP_SETUP_CLIENT_ID`、`DSH_GITHUB_MCP_SETUP_CLIENT_SECRET`，以及由 DSH Connectors 管理的 GitHub 访问令牌。若 GitHub 签发刷新令牌和有效期，插件也会在本机保存它们，以便在访问令牌过期前自动续期并更新连接器，无需反复登录。
 - 插件自身的配置项为空；不会修改其他插件，也不会覆盖已有的同名连接器（如有冲突会提示你先处理）。
 
 ### 数据、网络与风险
 
 - 授权码、Client Secret 和访问令牌只与会话所连接的 GitHub（`github.com` / `api.githubcopilot.com`）交换。DSH 随后会直接连接 `https://api.githubcopilot.com/mcp/` 并使用你的令牌访问 GitHub；具体能读写哪些仓库、Issue、PR 等取决于你授予的权限、账号和组织策略。工具调用由 GitHub MCP Server 执行，本插件不代理、不转发、不记录工具调用内容。
 - 密钥只存在本机 DSH 凭据库，不会出现在插件配置、状态接口、日志或页面源码中。OAuth state 随机且一次性使用，10 分钟过期。
+- 从 1.0.1 或更早版本升级后，需要在更新过的卡片里重新授权一次：旧版本丢弃了刷新令牌，已经过期的访问令牌无法续期。主动断开连接或更换 OAuth App 凭据时，插件会清除已保存的刷新状态。
 - 授权回调固定在本机 `127.0.0.1:3334`。授权期间该端口会短暂监听；取消、超时或回调完成后自动关闭。浏览器与 DSH 不在同一台机器时，需要自行转发该端口。
 - 若组织启用了 SAML SSO 或限制 OAuth App，需要在 GitHub 上为组织批准该 OAuth App，否则授权可能成功但工具调用没有权限。
 
@@ -38,5 +39,6 @@
 - 每个 DSH 实例只管理一个名为 `github-mcp` 的连接；回调端口 3334 目前固定。
 - 提示 Client ID/Secret 错误：GitHub 只在换取令牌时校验，请重新复制或重新生成 Secret。
 - 端口被占用：关闭占用 3334 的程序（例如旧的 `mcp-remote` 桥接）后重试。
+- 之前正常、后来提示 `credential expired` 或 HTTP 401：升级到 1.0.2+，打开插件卡片重新授权一次。之后带有刷新令牌的访问令牌会自动续期。
 - 已连接但工具验证失败：点「重新检测」，并确认 GitHub 授权未被撤销、组织策略允许、账号有仓库权限；必要时断开后重新授权。
 - 完整说明与排查见项目 [README.zh.md](https://github.com/yujjyy-yyh/dsh-github-mcp-setup/blob/main/README.zh.md)。

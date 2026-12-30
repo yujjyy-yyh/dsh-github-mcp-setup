@@ -20,9 +20,21 @@ function makeHarness() {
       if (signal?.aborted) return
       yield { available: true, revision, servers: structuredClone(servers) }
     },
-    async saveServer() { throw new Error('not used in this test') },
-    async removeServer() { throw new Error('not used in this test') },
-    async setServerEnabled() { throw new Error('not used in this test') },
+    async saveServer(draft, _revision, existingId) {
+      const tokenRef = draft.tokenRef || 'MCP_GITHUB_MCP_TOKEN'
+      store.set(tokenRef, draft.token)
+      const id = existingId || 'mcp-server-github-mcp'
+      servers = [...servers.filter(row => row.id !== id), {
+        id,
+        name: draft.name,
+        state: 'on',
+        raw: { headers: { Authorization: `Bearer \${credential:${tokenRef}}` } },
+        inherited: false,
+      }]
+      revision = `rev-saved-${Math.random()}`
+    },
+    async removeServer(id) { servers = servers.filter(row => row.id !== id); revision = `rev-${Math.random()}` },
+    async setServerEnabled(id, enabled) { servers = servers.map(row => row.id === id ? { ...row, state: enabled ? 'on' : 'off' } : row); revision = `rev-${Math.random()}` },
   }
   const handlers = []
   const disposers = []
@@ -37,7 +49,7 @@ function makeHarness() {
   assert.equal(handlers.length, 1)
   assert.equal(handlers[0].kind, 'prefix')
   assert.equal(handlers[0].path, '/dsh-github-mcp-setup')
-  return { handler: handlers[0].handler, store, dispose: () => disposers.forEach(d => d()), setServers: (s) => { servers = s; revision = `rev-${Math.random()}` }, mcp }
+  return { handler: handlers[0].handler, store, dispose: () => disposers.forEach(d => d()), setServers: (s) => { servers = s; revision = `rev-${Math.random()}` }, mcp, connectors, credentials }
 }
 
 async function withServer(handler, fn) {
@@ -201,6 +213,81 @@ test('host API: configured plugin reports a saved connection and probes tools wi
       assert.equal(JSON.stringify(probed.data).includes('csecret'), false)
     })
   } finally {
+    h.dispose()
+  }
+})
+
+test('host API: expiring OAuth tokens are stored, rotated before expiry, and rebound to the connector', async () => {
+  const h = makeHarness()
+  const realFetch = globalThis.fetch
+  const tokenRequests = []
+  let savedCount = 0
+  const originalSave = h.connectors.saveServer
+  h.connectors.saveServer = async (...args) => { savedCount += 1; return originalSave(...args) }
+  h.mcp.list = () => savedCount > 0 ? [{ name: 'github-mcp', configured: true, status: { state: 'connected', toolCount: 1 } }] : []
+  globalThis.fetch = async (url, init) => {
+    if (String(url) === 'https://github.com/login/oauth/access_token') {
+      const body = JSON.parse(init.body)
+      tokenRequests.push(body)
+      if (body.grant_type === 'refresh_token') {
+        return new Response(JSON.stringify({
+          access_token: 'ghu_access_2', token_type: 'bearer', scope: 'repo,read:org',
+          refresh_token: 'ghr_refresh_2', expires_in: 28800, refresh_token_expires_in: 15897600,
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      return new Response(JSON.stringify({
+        access_token: 'ghu_access_1', token_type: 'bearer', scope: 'repo,read:org',
+        refresh_token: 'ghr_refresh_1', expires_in: 28800, refresh_token_expires_in: 15897600,
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    return realFetch(url, init)
+  }
+  try {
+    await withServer(h.handler, async (base) => {
+      await post(base, '/credentials', { clientId: 'cid', clientSecret: 'csecret' })
+      const started = await getJson(await post(base, '/authorize', {}))
+      const state = new URL(started.data.authorizeUrl).searchParams.get('state')
+      const callback = await realFetch(`http://127.0.0.1:3334/oauth/callback?code=one-time-code&state=${encodeURIComponent(state)}`)
+      assert.equal(callback.status, 200)
+
+      let status
+      for (let i = 0; i < 100; i++) {
+        await new Promise(r => setTimeout(r, 25))
+        status = (await getJson(await fetch(`${base}${BASE}/status`))).data
+        if (status.flow.state === 'connected') break
+      }
+      assert.equal(status.flow.state, 'connected', JSON.stringify(status.flow))
+      assert.equal(status.oauth.refreshable, true)
+      assert.equal(tokenRequests.length, 1)
+      assert.equal(h.store.get('MCP_GITHUB_MCP_TOKEN'), 'ghu_access_1')
+      assert.equal(h.store.get('DSH_GITHUB_MCP_SETUP_REFRESH_TOKEN'), 'ghr_refresh_1')
+      const initialExpiry = Number(h.store.get('DSH_GITHUB_MCP_SETUP_ACCESS_EXPIRES_AT'))
+      assert.ok(initialExpiry > Date.now() + 28_000_000)
+      assert.equal(JSON.stringify(status).includes('ghu_access_1'), false)
+      assert.equal(JSON.stringify(status).includes('ghr_refresh_1'), false)
+
+      // Simulate the access token entering the five-minute refresh window.
+      h.store.set('DSH_GITHUB_MCP_SETUP_ACCESS_EXPIRES_AT', String(Date.now() - 1000))
+      const refreshed = await getJson(await fetch(`${base}${BASE}/status`))
+      assert.equal(refreshed.status, 200)
+      assert.equal(refreshed.data.connection.state, 'connected')
+      assert.equal(tokenRequests.length, 2)
+      assert.equal(tokenRequests[1].grant_type, 'refresh_token')
+      assert.equal(tokenRequests[1].refresh_token, 'ghr_refresh_1')
+      assert.equal(h.store.get('MCP_GITHUB_MCP_TOKEN'), 'ghu_access_2')
+      assert.equal(h.store.get('DSH_GITHUB_MCP_SETUP_REFRESH_TOKEN'), 'ghr_refresh_2')
+      assert.ok(Number(h.store.get('DSH_GITHUB_MCP_SETUP_ACCESS_EXPIRES_AT')) > Date.now() + 28_000_000)
+      assert.equal(JSON.stringify(refreshed.data).includes('ghu_access_2'), false)
+      assert.equal(JSON.stringify(refreshed.data).includes('ghr_refresh_2'), false)
+      assert.ok(savedCount >= 2)
+
+      // Changing OAuth App credentials clears refresh material bound to the old app.
+      await post(base, '/credentials', { clientId: 'cid-new', clientSecret: 'csecret-new' })
+      assert.equal(h.store.has('DSH_GITHUB_MCP_SETUP_REFRESH_TOKEN'), false)
+      assert.equal(h.store.has('DSH_GITHUB_MCP_SETUP_ACCESS_EXPIRES_AT'), false)
+    })
+  } finally {
+    globalThis.fetch = realFetch
     h.dispose()
   }
 })

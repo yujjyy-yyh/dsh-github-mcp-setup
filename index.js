@@ -16,16 +16,26 @@ import {
   MCP_URL,
   buildAuthorizeUrl,
   exchangeCode,
+  refreshAccessToken,
   renderCallbackPage,
   revokeToken,
 } from './lib/oauth.js'
 
 const PREFIX = '/dsh-github-mcp-setup'
-const VERSION = '1.0.0'
+const VERSION = '1.0.2'
 const SERVER_NAME = 'github-mcp'
 const SERVER_ROW_ID = `mcp-server-${SERVER_NAME}`
 const CRED_CLIENT_ID = 'DSH_GITHUB_MCP_SETUP_CLIENT_ID'
 const CRED_CLIENT_SECRET = 'DSH_GITHUB_MCP_SETUP_CLIENT_SECRET'
+const CRED_REFRESH_TOKEN = 'DSH_GITHUB_MCP_SETUP_REFRESH_TOKEN'
+const CRED_ACCESS_EXPIRES_AT = 'DSH_GITHUB_MCP_SETUP_ACCESS_EXPIRES_AT'
+const CRED_REFRESH_EXPIRES_AT = 'DSH_GITHUB_MCP_SETUP_REFRESH_EXPIRES_AT'
+// Refresh a little early so a slow network or a sleeping laptop cannot leave
+// DSH holding an access token that expires between the timer and the save.
+const TOKEN_REFRESH_SKEW_MS = 5 * 60 * 1000
+const REFRESH_RETRY_INITIAL_MS = 60 * 1000
+const REFRESH_RETRY_MAX_MS = 15 * 60 * 1000
+const MAX_TIMER_MS = 2_147_483_647
 const FLOW_TTL_MS = 10 * 60 * 1000
 const MAX_BODY_BYTES = 32 * 1024
 // DSH serializes profile edits with package.json.lock. ConfigEditor waits 2s
@@ -184,6 +194,12 @@ export function apply(rootCtx) {
     probeAbort: null,
     probeSeq: 0,
     redactions: new Set(),
+    refreshTimer: null,
+    refreshInFlight: null,
+    refreshRetryAt: 0,
+    refreshRetryDelayMs: REFRESH_RETRY_INITIAL_MS,
+    refreshFailure: '',
+    authGeneration: 0,
   }
 
   // Only the Host sees these values; they are redacted from every outward message.
@@ -238,6 +254,79 @@ export function apply(rootCtx) {
     const clientSecret = secret?.value ?? ''
     if (clientSecret) addSensitive(clientSecret)
     return { configured: Boolean(clientId && clientSecret), clientId, clientSecret }
+  }
+
+  async function readCredentialValue(ref) {
+    try {
+      const record = await hostCtx.credentials.resolve(ref)
+      return typeof record?.value === 'string' ? record.value : ''
+    } catch {
+      return ''
+    }
+  }
+
+  async function unsetCredential(ref) {
+    try {
+      if (typeof hostCtx.credentials.unset === 'function') await hostCtx.credentials.unset(ref)
+    } catch {
+      // A missing key is already in the desired state; a stale key only means
+      // the next refresh attempt reports that GitHub authorization is needed.
+    }
+  }
+
+  function clearRefreshTimer() {
+    if (state.refreshTimer) clearTimeout(state.refreshTimer)
+    state.refreshTimer = null
+  }
+
+  function armRefreshTimer(delayMs) {
+    clearRefreshTimer()
+    if (state.disposed || !Number.isFinite(delayMs)) return
+    const delay = Math.max(1000, Math.min(Math.trunc(delayMs), MAX_TIMER_MS))
+    const timer = setTimeout(() => {
+      if (state.refreshTimer === timer) state.refreshTimer = null
+      void maybeRefreshIfDue()
+    }, delay)
+    timer.unref?.()
+    state.refreshTimer = timer
+  }
+
+  async function clearStoredRefresh() {
+    clearRefreshTimer()
+    await unsetCredential(CRED_REFRESH_TOKEN)
+    await unsetCredential(CRED_ACCESS_EXPIRES_AT)
+    await unsetCredential(CRED_REFRESH_EXPIRES_AT)
+  }
+
+  /**
+   * Persist a GitHub token set in DSH's credential vault. The access token is
+   * stored separately under the connector's tokenRef by Connectors.saveServer;
+   * here we keep only the refresh material and expiry metadata.
+   */
+  async function storeTokenSet(tokens, { clearRefreshIfMissing = false } = {}) {
+    if (tokens.refreshToken) {
+      addSensitive(tokens.refreshToken)
+      await hostCtx.credentials.set(CRED_REFRESH_TOKEN, tokens.refreshToken)
+      if (tokens.refreshTokenExpiresIn) {
+        await hostCtx.credentials.set(CRED_REFRESH_EXPIRES_AT, String(Date.now() + tokens.refreshTokenExpiresIn * 1000))
+      } else {
+        await unsetCredential(CRED_REFRESH_EXPIRES_AT)
+      }
+    } else if (clearRefreshIfMissing) {
+      await unsetCredential(CRED_REFRESH_TOKEN)
+      await unsetCredential(CRED_REFRESH_EXPIRES_AT)
+    }
+
+    let accessExpiresAt = 0
+    if (tokens.expiresIn) {
+      accessExpiresAt = Date.now() + tokens.expiresIn * 1000
+      await hostCtx.credentials.set(CRED_ACCESS_EXPIRES_AT, String(accessExpiresAt))
+    } else {
+      // Classic GitHub OAuth App tokens do not expire. Do not schedule a
+      // refresh for them; the user simply re-authorizes if GitHub revokes it.
+      await unsetCredential(CRED_ACCESS_EXPIRES_AT)
+    }
+    return { accessExpiresAt }
   }
 
   const redirectUri = `http://127.0.0.1:${DEFAULT_PORT}${CALLBACK_PATH}`
@@ -603,10 +692,124 @@ export function apply(rootCtx) {
     return { ok: false, error: `Timed out waiting for the GitHub MCP server to connect (last state: ${lastState}).` }
   }
 
+  /**
+   * Rotate the refresh token and rebind the DSH connector to the new access
+   * token. GitHub refresh tokens are single-use when rotation is enabled: the
+   * returned token set is persisted before the connector is updated.
+   */
+  async function refreshOAuthTokenSet() {
+    if (state.refreshInFlight) return state.refreshInFlight
+    const run = (async () => {
+      const generation = state.authGeneration
+      const config = await getConfig()
+      if (!config.configured) {
+        throw new Error('GitHub OAuth App credentials are missing. Save them and authorize again.')
+      }
+      const refreshToken = await readCredentialValue(CRED_REFRESH_TOKEN)
+      if (!refreshToken) {
+        await unsetCredential(CRED_ACCESS_EXPIRES_AT)
+        throw new Error('GitHub authorization has expired and no refresh token is available. Click “Authorize with GitHub” again.')
+      }
+      addSensitive(refreshToken)
+      const refreshExpiresAt = Number(await readCredentialValue(CRED_REFRESH_EXPIRES_AT))
+      if (Number.isFinite(refreshExpiresAt) && refreshExpiresAt > 0 && Date.now() >= refreshExpiresAt) {
+        await clearStoredRefresh()
+        throw new Error('GitHub refresh token has expired. Click “Authorize with GitHub” again.')
+      }
+
+      const tokens = await refreshAccessToken({
+        clientId: config.clientId,
+        clientSecret: config.clientSecret,
+        refreshToken,
+      })
+      addSensitive(tokens.accessToken)
+      if (tokens.refreshToken) addSensitive(tokens.refreshToken)
+      if (state.disposed || generation !== state.authGeneration) return false
+
+      // Persist the rotated refresh token first. If a later step fails, the old
+      // refresh token may already have been invalidated by GitHub.
+      const { accessExpiresAt } = await storeTokenSet(tokens, { clearRefreshIfMissing: false })
+      if (state.disposed || generation !== state.authGeneration) return false
+      await retryConnectorSave(() => upsertServer(tokens.accessToken), {
+        onRetry(attemptNo, error) {
+          if (state.disposed) return
+          log('info', `connector update waiting for the DSH profile lock (attempt ${attemptNo}):`, sanitize(messageOf(error)))
+        },
+      })
+      if (state.disposed || generation !== state.authGeneration) return false
+
+      resetTools()
+      state.refreshFailure = ''
+      state.refreshRetryAt = 0
+      state.refreshRetryDelayMs = REFRESH_RETRY_INITIAL_MS
+      if (accessExpiresAt) armRefreshTimer(accessExpiresAt - TOKEN_REFRESH_SKEW_MS - Date.now())
+      else clearRefreshTimer()
+      state.flow = {
+        state: 'connected',
+        message: 'GitHub access token refreshed automatically.',
+        error: '',
+        startedAt: state.flow.startedAt ?? Date.now(),
+        authorizeUrl: '',
+      }
+      log('info', 'GitHub access token refreshed automatically.')
+      return true
+    })()
+    state.refreshInFlight = run
+    try {
+      return await run
+    } finally {
+      if (state.refreshInFlight === run) state.refreshInFlight = null
+    }
+  }
+
+  /**
+   * Refresh only when the stored access-token expiry says we are within the
+   * safety window. Classic non-expiring OAuth tokens have no expiry metadata
+   * and are left alone.
+   */
+  async function maybeRefreshIfDue() {
+    if (state.disposed) return false
+    if (['waiting', 'exchanging', 'connecting', 'probing'].includes(state.flow.state)) {
+      // Do not race an interactive authorization or its initial connection.
+      armRefreshTimer(15_000)
+      return false
+    }
+    const expiresAt = Number(await readCredentialValue(CRED_ACCESS_EXPIRES_AT))
+    if (!Number.isFinite(expiresAt) || expiresAt <= 0) return false
+    if (Date.now() < expiresAt - TOKEN_REFRESH_SKEW_MS) {
+      armRefreshTimer(expiresAt - TOKEN_REFRESH_SKEW_MS - Date.now())
+      return false
+    }
+    if (Date.now() < state.refreshRetryAt) {
+      armRefreshTimer(state.refreshRetryAt - Date.now())
+      return false
+    }
+    if (state.refreshInFlight) {
+      try { await state.refreshInFlight } catch { /* reported by its caller */ }
+      return false
+    }
+    try {
+      return await refreshOAuthTokenSet()
+    } catch (error) {
+      if (state.disposed) return false
+      const message = sanitize(messageOf(error))
+      state.refreshFailure = message
+      log('warn', 'automatic token refresh failed:', message)
+      const delay = state.refreshRetryDelayMs
+      state.refreshRetryDelayMs = Math.min(REFRESH_RETRY_MAX_MS, delay * 2)
+      state.refreshRetryAt = Date.now() + delay
+      armRefreshTimer(delay)
+      return false
+    }
+  }
+
   async function completeAuthorization(code) {
+    let generation = state.authGeneration
     try {
       const config = await getConfig()
       if (!config.configured) throw new Error('The OAuth App credentials were removed before authorization finished.')
+      generation = ++state.authGeneration
+      clearRefreshTimer()
       const token = await exchangeCode({
         clientId: config.clientId,
         clientSecret: config.clientSecret,
@@ -614,8 +817,16 @@ export function apply(rootCtx) {
         redirectUri,
       })
       addSensitive(token.accessToken)
+      if (token.refreshToken) addSensitive(token.refreshToken)
+      if (state.disposed || generation !== state.authGeneration) return
+      const { accessExpiresAt } = await storeTokenSet(token, { clearRefreshIfMissing: true })
+      state.refreshFailure = ''
+      state.refreshRetryAt = 0
+      state.refreshRetryDelayMs = REFRESH_RETRY_INITIAL_MS
+      if (accessExpiresAt) armRefreshTimer(accessExpiresAt - TOKEN_REFRESH_SKEW_MS - Date.now())
+      else clearRefreshTimer()
 
-      if (state.disposed) return
+      if (state.disposed || generation !== state.authGeneration) return
       state.flow = {
         state: 'connecting',
         message: 'Saving the GitHub connection…',
@@ -638,7 +849,7 @@ export function apply(rootCtx) {
           }
         },
       })
-      if (state.disposed) return
+      if (state.disposed || generation !== state.authGeneration) return
       state.flow = {
         state: 'probing',
         message: 'Verifying GitHub tools…',
@@ -649,7 +860,7 @@ export function apply(rootCtx) {
       const connected = await waitForConnection(45_000)
       if (!connected.ok) throw new Error(connected.error)
       await ensureProbe({ force: true })
-      if (state.disposed) return
+      if (state.disposed || generation !== state.authGeneration) return
       if (state.tools.state === 'ready') {
         state.flow = {
           state: 'connected',
@@ -669,7 +880,7 @@ export function apply(rootCtx) {
         }
       }
     } catch (error) {
-      if (state.disposed) return
+      if (state.disposed || generation !== state.authGeneration) return
       const message = sanitize(messageOf(error))
       failFlow(message)
       log('warn', 'authorization did not complete:', message)
@@ -726,6 +937,9 @@ export function apply(rootCtx) {
   }
 
   async function buildStatus() {
+    // If DSH was asleep or restarted near token expiry, refresh before
+    // inspecting the connector so a stale bearer token is replaced promptly.
+    try { await maybeRefreshIfDue() } catch (error) { log('warn', 'token refresh check failed:', sanitize(messageOf(error))) }
     const config = await getConfig()
     const { connection } = await inspectConnection()
     if (connection.state === 'connected') {
@@ -751,6 +965,7 @@ export function apply(rootCtx) {
         configured: config.configured,
         clientId: config.clientId,
         hasSecret: Boolean(config.clientSecret),
+        refreshable: Boolean(await readCredentialValue(CRED_REFRESH_TOKEN)),
         redirectUri,
         port: DEFAULT_PORT,
       },
@@ -795,6 +1010,13 @@ export function apply(rootCtx) {
     const existing = await getConfig()
     if (!clientSecret && !existing.clientSecret) throw new HttpError(400, 'Client Secret is required.')
     if (existing.clientId !== clientId || (clientSecret && clientSecret !== existing.clientSecret)) {
+      // Refresh tokens are bound to the OAuth App that issued them. Changing
+      // the Client ID or Secret invalidates them; the user re-authorizes.
+      state.authGeneration += 1
+      await clearStoredRefresh()
+      state.refreshRetryAt = 0
+      state.refreshFailure = ''
+      state.refreshRetryDelayMs = REFRESH_RETRY_INITIAL_MS
       if (state.pending || state.flow.state === 'waiting') {
         clearPending()
         stopCallbackServer()
@@ -831,6 +1053,11 @@ export function apply(rootCtx) {
   }
 
   async function disconnect() {
+    state.authGeneration += 1
+    await clearStoredRefresh()
+    state.refreshRetryAt = 0
+    state.refreshFailure = ''
+    state.refreshRetryDelayMs = REFRESH_RETRY_INITIAL_MS
     clearPending()
     stopCallbackServer()
     resetTools()
@@ -945,8 +1172,13 @@ export function apply(rootCtx) {
         path: PREFIX,
         handler: handleRequest,
       })
+      // Resume automatic refresh after a DSH restart. This is a no-op for
+      // classic non-expiring tokens (there is no expiry metadata).
+      void maybeRefreshIfDue()
       return () => {
         state.disposed = true
+        state.authGeneration += 1
+        clearRefreshTimer()
         clearPending()
         stopCallbackServer()
         resetTools()

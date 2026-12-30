@@ -8,6 +8,7 @@ import {
   buildAuthorizeUrl,
   escapeHtml,
   exchangeCode,
+  refreshAccessToken,
   renderCallbackPage,
   revokeToken,
 } from '../lib/oauth.js'
@@ -54,6 +55,85 @@ test('exchangeCode posts the confidential exchange body and returns token detail
   assert.equal(result.accessToken, 'gho_test_token')
   assert.equal(result.tokenType, 'bearer')
   assert.equal(result.scope, 'repo,read:org')
+  assert.equal(result.refreshToken, null)
+  assert.equal(result.expiresIn, null)
+  assert.equal(result.refreshTokenExpiresIn, null)
+})
+
+test('exchangeCode keeps GitHub expiring-user-token fields when present', async () => {
+  const result = await exchangeCode({
+    fetchImpl: async () => new Response(JSON.stringify({
+      access_token: 'ghu_access_1',
+      token_type: 'bearer',
+      scope: 'repo,read:org',
+      refresh_token: 'ghr_refresh_1',
+      expires_in: 28800,
+      refresh_token_expires_in: 15897600,
+    }), { status: 200, headers: { 'content-type': 'application/json' } }),
+    clientId: 'id', clientSecret: 'secret', code: 'c', redirectUri: 'http://127.0.0.1:3334/oauth/callback',
+  })
+  assert.deepEqual(result, {
+    accessToken: 'ghu_access_1',
+    tokenType: 'bearer',
+    scope: 'repo,read:org',
+    refreshToken: 'ghr_refresh_1',
+    expiresIn: 28800,
+    refreshTokenExpiresIn: 15897600,
+  })
+})
+
+test('refreshAccessToken sends the rotating refresh-token grant and returns the new token set', async () => {
+  let captured
+  const result = await refreshAccessToken({
+    fetchImpl: async (url, init) => {
+      captured = { url, init }
+      return new Response(JSON.stringify({
+        access_token: 'ghu_access_2',
+        token_type: 'bearer',
+        scope: 'repo,read:org',
+        refresh_token: 'ghr_refresh_2',
+        expires_in: 28800,
+        refresh_token_expires_in: 15897600,
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    },
+    clientId: 'client-id', clientSecret: 'client-secret', refreshToken: 'ghr_refresh_1',
+  })
+  assert.equal(captured.url, 'https://github.com/login/oauth/access_token')
+  assert.equal(captured.init.method, 'POST')
+  assert.equal(captured.init.headers.Accept, 'application/json')
+  assert.deepEqual(JSON.parse(captured.init.body), {
+    client_id: 'client-id',
+    client_secret: 'client-secret',
+    grant_type: 'refresh_token',
+    refresh_token: 'ghr_refresh_1',
+  })
+  assert.equal(result.accessToken, 'ghu_access_2')
+  assert.equal(result.refreshToken, 'ghr_refresh_2')
+  assert.equal(result.expiresIn, 28800)
+  assert.equal(result.refreshTokenExpiresIn, 15897600)
+})
+
+test('refreshAccessToken surfaces rejected or malformed refresh responses without returning tokens', async () => {
+  await assert.rejects(() => refreshAccessToken({
+    fetchImpl: async () => new Response(JSON.stringify({ error: 'bad_refresh_token', error_description: 'The refresh token is invalid.' }), { status: 200 }),
+    clientId: 'id', clientSecret: 'secret', refreshToken: 'ghr_bad',
+  }), /GitHub rejected the token refresh: The refresh token is invalid\./)
+  await assert.rejects(() => refreshAccessToken({
+    fetchImpl: async () => new Response('{"refresh_token":"rotated-without-access"}', { status: 200 }),
+    clientId: 'id', clientSecret: 'secret', refreshToken: 'ghr_old',
+  }), /did not return an access token/)
+  await assert.rejects(() => refreshAccessToken({
+    fetchImpl: async () => new Response('<html>oops</html>', { status: 502 }),
+    clientId: 'id', clientSecret: 'secret', refreshToken: 'ghr_old',
+  }), /unexpected response \(HTTP 502\)/)
+  await assert.rejects(() => refreshAccessToken({
+    fetchImpl: async () => { throw new Error('socket closed') },
+    clientId: 'id', clientSecret: 'secret', refreshToken: 'ghr_old',
+  }), /Could not reach GitHub to refresh the access token.*socket closed/)
+  await assert.rejects(() => refreshAccessToken({
+    fetchImpl: async () => { throw new Error('must not be called') },
+    clientId: 'id', clientSecret: 'secret', refreshToken: '',
+  }), /refresh token is missing/)
 })
 
 test('exchangeCode surfaces GitHub OAuth errors without returning a token', async () => {
